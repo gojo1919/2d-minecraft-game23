@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="en" >
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>2D Minecraft Enhanced Deluxe</title>
+  <style>
+    html, body {
+      margin:0; padding:0; background:#87ceeb; overflow:hidden; font-family: monospace;
+      user-select:none;
+    }
+    #game-container {
+      position: relative;
+      width: 900px;
+      height: 500px;
+      margin: 20px auto;
+      border: 4px solid #222;
+      background: linear-gradient(#87ceeb 0%, #5577bb 100%);
+      image-rendering: pixelated;
+      box-shadow: 0 0 20px #333;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      background: transparent;
+      cursor: crosshair;
+    }
+    #hotbar {
+      position: absolute;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      background: rgba(0,0,0,0.6);
+      border-radius: 14px;
+      padding: 12px 18px;
+      gap: 14px;
+      box-shadow: 0 0 20px 3px rgba(255, 255, 0, 0.9);
+      user-select: none;
+      z-index: 10;
+      font-size: 14px;
+    }
+    .slot {
+      width: 42px;
+      height: 42px;
+      background: #ddd;
+      border-radius: 9px;
+      box-shadow: inset 0 0 7px #666;
+      cursor: pointer;
+      border: 2.5px solid transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: border-color 0.3s ease, box-shadow 0.3s ease;
+    }
+    .slot.selected {
+      border-color: yellow;
+      box-shadow: 0 0 18px 4px yellow;
+      background: #fff9b0;
+    }
+    .slot canvas {
+      width: 34px;
+      height: 34px;
+      image-rendering: pixelated;
+      border-radius: 6px;
+    }
+    .tooltip {
+      position: absolute;
+      top: -28px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.75);
+      color: #ffeb3b;
+      font-weight: bold;
+      font-size: 12px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      white-space: nowrap;
+      user-select:none;
+      z-index: 20;
+    }
+    .slot:hover .tooltip {
+      opacity: 1;
+    }
+    #staminaBar, #healthBar, #hungerBar {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      width: 180px;
+      height: 16px;
+      background: rgba(0,0,0,0.8);
+      border-radius: 9px;
+      overflow: hidden;
+      box-shadow: 0 0 10px rgba(0,0,0,0.95);
+      user-select:none;
+      z-index: 20;
+      margin-bottom: 6px;
+    }
+    #healthBar {
+      top: 38px;
+      background: rgba(90,0,0,0.9);
+    }
+    #hungerBar {
+      top: 64px;
+      background: rgba(90,90,0,0.9);
+    }
+    #staminaFill, #healthFill, #hungerFill {
+      height: 100%;
+      width: 100%;
+      transition: width 0.15s ease;
+    }
+    #staminaFill { background: limegreen; }
+    #healthFill { background: red; }
+    #hungerFill { background: orange; }
+    #pauseOverlay {
+      position: absolute;
+      top:0; left:0; right:0; bottom:0;
+      background: rgba(0,0,0,0.9);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      color: white;
+      font-size: 2.8rem;
+      font-weight: bold;
+      user-select:none;
+    }
+    #pauseOverlay button {
+      margin-top: 28px;
+      font-size: 1.6rem;
+      padding: 12px 28px;
+      cursor: pointer;
+      border-radius: 12px;
+      border: none;
+      background: #444;
+      color: white;
+      box-shadow: 0 0 16px yellow;
+      transition: background-color 0.4s ease;
+    }
+    #pauseOverlay button:hover {
+      background-color: #666;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container" tabindex="0">
+    <canvas id="game" width="900" height="500"></canvas>
+    <div id="hotbar" aria-label="Block selection hotbar"></div>
+    <div id="staminaBar" aria-label="Stamina bar"><div id="staminaFill"></div></div>
+    <div id="healthBar" aria-label="Health bar"><div id="healthFill"></div></div>
+    <div id="hungerBar" aria-label="Hunger bar"><div id="hungerFill"></div></div>
+    <div id="pauseOverlay" tabindex="0" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+      <div id="pauseTitle">Paused</div>
+      <button id="resumeBtn">Resume</button>
+      <button id="restartBtn">Restart</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const hotbar = document.getElementById('hotbar');
+  const staminaBar = document.getElementById('staminaBar');
+  const staminaFill = document.getElementById('staminaFill');
+  const healthBar = document.getElementById('healthBar');
+  const healthFill = document.getElementById('healthFill');
+  const hungerBar = document.getElementById('hungerBar');
+  const hungerFill = document.getElementById('hungerFill');
+  const pauseOverlay = document.getElementById('pauseOverlay');
+  const resumeBtn = document.getElementById('resumeBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const W = canvas.width;
+  const H = canvas.height;
+
+  const TILE = 40;
+  const GRAVITY = 1.5;
+  const MAX_FALL_SPEED = 25;
+  const PLAYER_W = 28;
+  const PLAYER_H = 44;
+
+  // World and blocks
+  const world = {
+    width: 120,
+    height: 22,
+    blocks: [],
+    get(x,y){
+      if(x<0||x>=this.width||y<0||y>=this.height) return -1;
+      return this.blocks[x + y*this.width];
+    },
+    set(x,y,id){
+      if(x<0||x>=this.width||y<0||y>=this.height) return;
+      this.blocks[x + y*this.width] = id;
+    }
+  };
+
+  // Block definitions, with draw functions & mining times & drops
+  const blockDefs = [
+    { id:0, name:"Air", solid:false, hardness:0, drops:[], draw:null },
+    { id:1, name:"Grass", solid:true, hardness:3, drops:[1], draw(ctx,x,y,s,lighting=1){
+      ctx.fillStyle = `rgba(${34*lighting},${139*lighting},${34*lighting},1)`;
+      ctx.fillRect(x,y,s,s*0.3);
+      ctx.fillStyle = `rgba(${139*lighting},${69*lighting},${19*lighting},1)`;
+      ctx.fillRect(x,y+s*0.3,s,s*0.7);
+      ctx.strokeStyle = `rgba(${20*lighting},${50*lighting},${20*lighting},1)`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x+1,y+1,s-2,s-2);
+    }},
+    { id:2, name:"Dirt", solid:true, hardness:2, drops:[2], draw(ctx,x,y,s,lighting=1){
+      ctx.fillStyle = `rgba(${101*lighting},${67*lighting},${33*lighting},1)`;
+      ctx.fillRect(x,y,s,s);
+      ctx.strokeStyle = `rgba(${60*lighting},${40*lighting},${20*lighting},1)`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x+1,y+1,s-2,s-2);
+    }},
+    { id:3, name:"Stone", solid:true, hardness:5, drops:[3], draw(ctx,x,y,s,lighting=1){
+      ctx.fillStyle = `rgba(${130*lighting},${130*lighting},${130*lighting},1)`;
+      ctx.fillRect(x,y,s,s);
+      ctx.strokeStyle = `rgba(${80*lighting},${80*lighting},${80*lighting},1)`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x+1,y+1,s-2,s-2);
+    }},
+    { id:4, name:"Wood", solid:true, hardness:3, drops:[4], draw(ctx,x,y,s,lighting=1){
+      ctx.fillStyle = `rgba(${160*lighting},${82*lighting},${45*lighting},1)`;
+      ctx.fillRect(x,y,s,s);
+      ctx.strokeStyle = `rgba(${100*lighting},${50*lighting},${20*lighting},1)`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x+1,y+1,s-2,s-2);
+    }},
+    { id:5, name:"Leaves", solid:true, hardness:1, drops:[5], draw(ctx,x,y,s,lighting=1){
+      ctx.fillStyle = `rgba(${34*lighting},${139*lighting},${34*lighting},0.85)`;
+      ctx.fillRect(x,y,s,s);
+      ctx.strokeStyle = `rgba(${20*lighting},${80*lighting},${20*lighting},0.6)`;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x+1,y+1,s-2,s-2);
+    }},
+  ];
+
+  // Generate initial world terrain (grass, dirt, stone layers)
+  for(let y=0; y<world.height; y++){
+    for(let x=0; x<world.width; x++){
+      let id = 0;
+      if(y > 16) id = 3; // stone below
+      else if(y === 16) id = 2; // dirt layer
+      else if(y === 15) id = 1; // grass top
+      world.blocks.push(id);
+    }
+  }
+  // Add a tree for fun
+  const treeBaseX = 15;
+  const treeBaseY = 14;
+  for(let i=0; i<5; i++) world.set(treeBaseX, treeBaseY - i, 4);
+  for(let lx=-2; lx<=2; lx++){
+    for(let ly=-3; ly<=0; ly++){
+      if(Math.abs(lx) + Math.abs(ly) <= 3) world.set(treeBaseX + lx, treeBaseY - 5 + ly, 5);
+    }
+  }
+
+  // --- Particle System ---
+  class Particle {
+    constructor(x, y, color){
+      this.x = x;
+      this.y = y;
+      this.vx = (Math.random()-0.5)*3;
+      this.vy = Math.random()*-3 - 1.5;
+      this.life = 35 + Math.random()*25;
+      this.color = color;
+      this.size = 4 + Math.random()*3;
+    }
+    update(){
+      this.x += this.vx;
+      this.y += this.vy;
+      this.vy += 0.18;
+      this.life--;
+      this.size *= 0.92;
+    }
+    draw(ctx, camX, camY){
+      ctx.fillStyle = this.color;
+      ctx.globalAlpha = Math.max(0, this.life/60);
+      ctx.beginPath();
+      ctx.arc(this.x - camX, this.y - camY, this.size, 0, Math.PI*2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+  const particles = [];
+
+  // --- Player sprites with simple pixel animation ---
+  const playerSprites = {
+    idle: [
+      [[6,6,16,32,'#ff4949'], [12,17,4,5,'#331111'], [7,37,7,7,'#331111'], [16,37,7,7,'#331111']]
+    ],
+    walk: [
+      [[6,6,16,32,'#ff5a5a'], [12,17,4,5,'#331111'], [5,38,7,7,'#331111'], [17,36,7,7,'#331111']],
+      [[6,6,16,32,'#ff4949'], [12,17,4,5,'#331111'], [6,37,7,7,'#331111'], [15,38,7,7,'#331111']],
+      [[6,6,16,32,'#ff5a5a'], [12,17,4,5,'#331111'], [7,38,7,7,'#331111'], [16,37,7,7,'#331111']],
+      [[6,6,16,32,'#ff4949'], [12,17,4,5,'#331111'], [5,37,7,7,'#331111'], [18,38,7,7,'#331111']],
+    ],
+    jump: [
+      [[6,6,16,32,'#dd2f2f'], [12,17,4,5,'#331111'], [6,37,7,7,'#331111'], [17,37,7,7,'#331111']]
+    ]
+  };
+
+  function drawPlayerSprite(frameData, x, y, facing=1){
+    ctx.save();
+    ctx.translate(x + PLAYER_W/2, y + PLAYER_H/2);
+    ctx.scale(facing,1);
+    frameData.forEach(([dx,dy,w,h,color]) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(dx - PLAYER_W/2, dy - PLAYER_H/2, w, h);
+    });
+    // eyes
+    ctx.fillStyle = '#110000';
+    ctx.fillRect(7 - PLAYER_W/2, 18 - PLAYER_H/2, 4, 4);
+    ctx.restore();
+  }
+
+  // --- Player ---
+  const player = {
+    x: 220,
+    y: 0,
+    w: PLAYER_W,
+    h: PLAYER_H,
+    velX: 0,
+    velY: 0,
+    speed: 0.62,
+    maxSpeed: 6.5,
+    friction: 0.75,
+    jumping: false,
+    grounded: false,
+    facing: 1,
+    frameTick: 0,
+    frameIndex: 0,
+    currentAnim: 'idle',
+    stamina: 100,
+    staminaMax: 100,
+    staminaRegenRate: 0.33,
+    staminaMiningCost: 0.7,
+    staminaJumpCost: 18,
+    health: 100,
+    healthMax: 100,
+    hunger: 100,
+    hungerMax: 100,
+    hungerDrainRate: 0.02,
+    hungerDrainRunning: 0.07,
+    draw() {
+      this.frameTick++;
+      if(this.frameTick > 6){
+        this.frameTick = 0;
+        this.frameIndex = (this.frameIndex + 1) % playerSprites[this.currentAnim].length;
+      }
+      const frameData = playerSprites[this.currentAnim][this.frameIndex];
+      drawPlayerSprite(frameData, this.x, this.y, this.facing);
+    },
+    update() {
+      // Hunger drain
+      this.hunger -= keys.left || keys.right ? this.hungerDrainRunning : this.hungerDrainRate;
+      if(this.hunger < 0) this.hunger = 0;
+
+      // Hunger effects: when empty hunger, drain health
+      if(this.hunger <= 0){
+        this.health -= 0.15;
+        if(this.health < 0) this.health = 0;
+      }
+
+      // Stamina regen only if not jumping/moving and no mining
+      if(this.stamina < this.staminaMax && !keys.jump && !keys.left && !keys.right && !mining){
+        this.stamina += this.staminaRegenRate;
+        if(this.stamina > this.staminaMax) this.stamina = this.staminaMax;
+      }
+
+      this.velY += GRAVITY;
+      if(this.velY > MAX_FALL_SPEED) this.velY = MAX_FALL_SPEED;
+
+      if(keys.left){
+        this.velX -= this.speed;
+        this.facing = -1;
+      }
+      if(keys.right){
+        this.velX += this.speed;
+        this.facing = 1;
+      }
+      if(!keys.left && !keys.right){
+        this.velX *= this.friction;
+        if(Math.abs(this.velX) < 0.1) this.velX = 0;
+      }
+
+      if(this.velX > this.maxSpeed) this.velX = this.maxSpeed;
+      if(this.velX < -this.maxSpeed) this.velX = -this.maxSpeed;
+
+      // Jumping
+      if(keys.jump && !this.jumping && this.grounded && this.stamina >= this.staminaJumpCost){
+        this.velY = -18;
+        this.jumping = true;
+        this.grounded = false;
+        this.stamina -= this.staminaJumpCost;
+        playSound(950, 110);
+      }
+
+      // Collision detection with blocks
+      this.grounded = false;
+      const nextX = this.x + this.velX;
+      const nextY = this.y + this.velY;
+
+      // Horizontal collision
+      if(this.velX !== 0){
+        const horDir = this.velX > 0 ? 1 : -1;
+        const checkX = horDir > 0 ? nextX + this.w : nextX;
+        const fromY = Math.floor(this.y / TILE);
+        const toY = Math.floor((this.y + this.h - 1) / TILE);
+        let collision = false;
+        for(let y = fromY; y <= toY; y++){
+          const tile = world.get(Math.floor(checkX / TILE), y);
+          if(tile > 0 && blockDefs[tile].solid){
+            collision = true;
+            break;
+          }
+        }
+        if(collision){
+          this.velX = 0;
+        } else {
+          this.x = nextX;
+        }
+      }
+
+      // Vertical collision
+      if(this.velY !== 0){
+        const vertDir = this.velY > 0 ? 1 : -1;
+        const checkY = vertDir > 0 ? nextY + this.h : nextY;
+        const fromX = Math.floor(this.x / TILE);
+        const toX = Math.floor((this.x + this.w - 1) / TILE);
+        let collision = false;
+        for(let x = fromX; x <= toX; x++){
+          const tile = world.get(x, Math.floor(checkY / TILE));
+          if(tile > 0 && blockDefs[tile].solid){
+            collision = true;
+            if(vertDir > 0){
+              this.grounded = true;
+              this.jumping = false;
+            }
+            break;
+          }
+        }
+        if(collision){
+          if(vertDir > 0){
+            this.velY = 0;
+            this.y = Math.floor(checkY / TILE) * TILE - this.h;
+          } else {
+            this.velY = 0;
+            this.y = (Math.floor(checkY / TILE) + 1) * TILE;
+          }
+        } else {
+          this.y = nextY;
+        }
+      }
+
+      // Animations
+      if(!this.grounded){
+        this.currentAnim = 'jump';
+      } else if(Math.abs(this.velX) > 0.15){
+        this.currentAnim = 'walk';
+      } else {
+        this.currentAnim = 'idle';
+      }
+
+      // Clamp player inside world horizontally
+      if(this.x < 0) this.x = 0;
+      if(this.x + this.w > world.width * TILE) this.x = world.width * TILE - this.w;
+      // Clamp vertically for safety
+      if(this.y > world.height * TILE) {
+        // Fell out of world, respawn on top
+        this.x = 220;
+        this.y = 0;
+        this.velX = 0;
+        this.velY = 0;
+        this.health -= 20; // falling damage
+        playSound(150, 250);
+      }
+    }
+  };
+
+  // --- Input Handling ---
+  const keys = {left:false, right:false, jump:false, leftClick:false, rightClick:false};
+  window.addEventListener('keydown', e => {
+    if(e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+    if(e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+    if(e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') keys.jump = true;
+    if(e.code === 'Escape') togglePause();
+    // Hotbar selection 1-5
+    if(e.code.startsWith('Digit')){
+      const n = parseInt(e.code.slice(5)) - 1;
+      if(n >= 0 && n < availableBlocks.length){
+        selectedBlockSlot = n;
+        setupHotbar();
+      }
+    }
+  });
+  window.addEventListener('keyup', e => {
+    if(e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+    if(e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+    if(e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') keys.jump = false;
+  });
+
+  // --- Camera ---
+  const camera = {
+    x: 0,
+    y: 0,
+    zoom: 1,
+    minZoom: 0.7,
+    maxZoom: 1.7,
+    targetX: 0,
+    targetY: 0,
+    smoothSpeed: 0.14,
+    update(){
+      this.targetX = player.x + player.w/2 - W/(2*this.zoom);
+      this.targetY = player.y + player.h/2 - H/(2*this.zoom);
+
+      // Clamp target
+      if(this.targetX < 0) this.targetX = 0;
+      if(this.targetY < 0) this.targetY = 0;
+      const maxX = world.width * TILE - W/this.zoom;
+      const maxY = world.height * TILE - H/this.zoom;
+      if(this.targetX > maxX) this.targetX = maxX;
+      if(this.targetY > maxY) this.targetY = maxY;
+
+      // Smooth lerp camera to target
+      this.x += (this.targetX - this.x) * this.smoothSpeed;
+      this.y += (this.targetY - this.y) * this.smoothSpeed;
+    }
+  };
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    camera.zoom += e.deltaY * -0.0018;
+    if(camera.zoom < camera.minZoom) camera.zoom = camera.minZoom;
+    if(camera.zoom > camera.maxZoom) camera.zoom = camera.maxZoom;
+  });
+
+  // --- Sound ---
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  function playSound(frequency, duration=120, type='triangle'){
+    if(audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.frequency.value = frequency;
+    osc.type = type;
+    gain.gain.setValueAtTime(0.14, audioCtx.currentTime);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration/1000);
+    osc.onended = () => osc.disconnect();
+  }
+
+  // --- Block inventory ---
+  const availableBlocks = [1,2,3,4,5];
+  let selectedBlockSlot = 0;
+  const blockInventory = new Array(availableBlocks.length).fill(64); // max 64 stacks
+
+  // Setup hotbar UI with tooltips
+  function setupHotbar(){
+    hotbar.innerHTML = '';
+    availableBlocks.forEach((id,i) => {
+      const slot = document.createElement('div');
+      slot.className = 'slot' + (i === selectedBlockSlot ? ' selected' : '');
+      slot.tabIndex = 0;
+      slot.setAttribute('role', 'button');
+      slot.setAttribute('aria-label', blockDefs[id].name + ' (Press ' + (i+1) + ')');
+      // Tooltip
+      const tooltip = document.createElement('div');
+      tooltip.className = 'tooltip';
+      tooltip.textContent = `${blockDefs[id].name} (x${blockInventory[i]})`;
+      slot.appendChild(tooltip);
+
+      // Mini canvas icon
+      const miniCanvas = document.createElement('canvas');
+      miniCanvas.width = miniCanvas.height = 34;
+      const miniCtx = miniCanvas.getContext('2d');
+      drawBlockIcon(miniCtx, blockDefs[id]);
+      slot.appendChild(miniCanvas);
+
+      slot.addEventListener('click', () => {
+        selectedBlockSlot = i;
+        setupHotbar();
+      });
+      slot.addEventListener('keydown', e => {
+        if(e.key === 'Enter' || e.key === ' '){
+          selectedBlockSlot = i;
+          setupHotbar();
+        }
+      });
+      hotbar.appendChild(slot);
+    });
+  }
+  function drawBlockIcon(ctx, block){
+    ctx.clearRect(0,0,34,34);
+    ctx.fillStyle = '#00000000';
+    ctx.fillRect(0,0,34,34);
+    block.draw(ctx, 2, 2, 30, 1);
+  }
+  setupHotbar();
+
+  // --- Block placement and breaking ---
+  function placeBlock(tx, ty, blockId){
+    if(tx < 0 || tx >= world.width || ty < 0 || ty >= world.height) return false;
+    // Prevent placing inside player
+    const px = player.x, py = player.y, pw = player.w, ph = player.h;
+    if(!(px + pw > tx * TILE &&
+         px < tx * TILE + TILE &&
+         py + ph > ty * TILE &&
+         py < ty * TILE + TILE)) {
+      if(world.get(tx, ty) === 0 && blockInventory[selectedBlockSlot] > 0){
+        world.set(tx, ty, blockId);
+        blockInventory[selectedBlockSlot]--;
+        playSound(600, 60, 'square');
+        spawnParticles(tx, ty, 'rgba(0,150,0,0.7)');
+        setupHotbar();
+        saveWorld();
+        return true;
+      }
+    }
+    return false;
+  }
+  function breakBlock(tx, ty){
+    if(tx < 0 || tx >= world.width || ty < 0 || ty >= world.height) return false;
+    const id = world.get(tx, ty);
+    if(id > 0){
+      world.set(tx, ty, 0);
+      // Add drops to inventory (simple)
+      const dropIdx = availableBlocks.indexOf(id);
+      if(dropIdx >= 0){
+        blockInventory[dropIdx] = Math.min(blockInventory[dropIdx] + 1, 64);
+      }
+      playSound(400, 90, 'sawtooth');
+      spawnParticles(tx, ty, 'rgba(255,255,255,0.9)');
+      setupHotbar();
+      saveWorld();
+      return true;
+    }
+    return false;
+  }
+
+  // Particle spawning helper
+  function spawnParticles(tx, ty, color){
+    const px = tx * TILE + TILE/2;
+    const py = ty * TILE + TILE/2;
+    for(let i=0; i<14; i++){
+      particles.push(new Particle(px, py, color));
+    }
+  }
+
+  // --- Mining ---
+  let mining = false;
+  let miningPos = null;
+  let miningProgress = 0;
+  let miningMax = 60;
+
+  canvas.addEventListener('mousedown', e => {
+    e.preventDefault();
+    if(paused) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) / camera.zoom + camera.x;
+    const my = (e.clientY - rect.top) / camera.zoom + camera.y;
+    const tileX = Math.floor(mx / TILE);
+    const tileY = Math.floor(my / TILE);
+
+    if(e.button === 0){
+      placeBlock(tileX, tileY, availableBlocks[selectedBlockSlot]);
+    } else if(e.button === 2){
+      const id = world.get(tileX, tileY);
+      if(id > 0){
+        mining = true;
+        miningPos = {x: tileX, y: tileY};
+        miningProgress = 0;
+        miningMax = blockDefs[id].hardness * 20;
+      }
+    }
+  });
+  canvas.addEventListener('mouseup', e => {
+    if(e.button === 2){
+      mining = false;
+      miningPos = null;
+      miningProgress = 0;
+    }
+  });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+  // Block highlight & ghost block preview for placement
+  function drawBlockHighlight(tileX, tileY){
+    const screenX = tileX * TILE;
+    const screenY = tileY * TILE;
+    ctx.save();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'yellow';
+    ctx.shadowColor = 'yellow';
+    ctx.shadowBlur = 10;
+    ctx.strokeRect(screenX - camera.x, screenY - camera.y, TILE, TILE);
+    ctx.restore();
+  }
+  function drawGhostBlock(tileX, tileY){
+    if(tileX<0 || tileX>=world.width || tileY<0 || tileY>=world.height) return;
+    if(world.get(tileX, tileY) !== 0) return;
+    const screenX = tileX * TILE;
+    const screenY = tileY * TILE;
+    ctx.save();
+    ctx.globalAlpha = 0.4;
+    blockDefs[availableBlocks[selectedBlockSlot]].draw(ctx, screenX - camera.x, screenY - camera.y, TILE, 1);
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  // --- Day-night cycle ---
+  let dayTime = 0; // 0-1
+  const dayDuration = 1800; // frames per day (~30 seconds)
+  function getDayNightOverlay(){
+    // brightness varies smoothly: day = 0 (bright), night = 1 (dark)
+    const brightness = Math.cos(dayTime * 2 * Math.PI) * 0.5 + 0.5;
+    return 0.6 * (1 - brightness);
+  }
+
+  // --- Lighting map for soft shadows ---
+  function generateLightMap(){
+    const lightMap = new Array(world.width * world.height).fill(0);
+    for(let y = 0; y < world.height; y++){
+      for(let x = 0; x < world.width; x++){
+        const idx = x + y * world.width;
+        const blockId = world.blocks[idx];
+        if(blockId === 0){
+          lightMap[idx] = 1;
+        } else {
+          const shadowX = x + 1;
+          const shadowY = y - 1;
+          if(shadowX < world.width && shadowY >= 0){
+            const neighborId = world.get(shadowX, shadowY);
+            lightMap[idx] = neighborId === 0 ? 1 : 0.5;
+          } else {
+            lightMap[idx] = 1;
+          }
+        }
+      }
+    }
+    return lightMap;
+  }
+
+  // --- Save/load ---
+  function saveWorld(){
+    try {
+      localStorage.setItem('enhanced_minecraft_world', JSON.stringify(world.blocks));
+      localStorage.setItem('enhanced_minecraft_player', JSON.stringify({x:player.x, y:player.y, health:player.health, hunger:player.hunger}));
+      localStorage.setItem('enhanced_minecraft_inventory', JSON.stringify(blockInventory));
+    } catch(e){
+      console.warn("Save failed", e);
+    }
+  }
+  function loadWorld(){
+    try {
+      const blocksStr = localStorage.getItem('enhanced_minecraft_world');
+      const playerStr = localStorage.getItem('enhanced_minecraft_player');
+      const invStr = localStorage.getItem('enhanced_minecraft_inventory');
+      if(blocksStr){
+        const arr = JSON.parse(blocksStr);
+        if(arr.length === world.width*world.height) world.blocks = arr;
+      }
+      if(playerStr){
+        const p = JSON.parse(playerStr);
+        player.x = p.x;
+        player.y = p.y;
+        player.health = p.health;
+        player.hunger = p.hunger;
+      }
+      if(invStr){
+        const inv = JSON.parse(invStr);
+        for(let i=0; i<blockInventory.length; i++){
+          if(typeof inv[i] === 'number'){
+            blockInventory[i] = Math.min(Math.max(inv[i],0),64);
+          }
+        }
+      }
+    } catch(e){
+      console.warn("Load failed", e);
+    }
+  }
+  loadWorld();
+
+  // --- Pause ---
+  let paused = false;
+  function togglePause(){
+    paused = !paused;
+    pauseOverlay.style.display = paused ? 'flex' : 'none';
+    if(paused){
+      audioCtx.suspend();
+      canvas.style.cursor = 'default';
+    } else {
+      audioCtx.resume();
+      canvas.style.cursor = 'crosshair';
+    }
+  }
+  resumeBtn.onclick = () => togglePause();
+  restartBtn.onclick = () => {
+    // Reset world
+    for(let i=0; i<world.blocks.length; i++) world.blocks[i] = 0;
+    for(let y=0; y<world.height; y++){
+      for(let x=0; x<world.width; x++){
+        let id = 0;
+        if(y > 16) id = 3;
+        else if(y === 16) id = 2;
+        else if(y === 15) id = 1;
+        world.blocks[x + y*world.width] = id;
+      }
+    }
+    for(let i=0; i<5; i++) world.set(treeBaseX, treeBaseY - i, 4);
+    for(let lx=-2; lx<=2; lx++){
+      for(let ly=-3; ly<=0; ly++){
+        if(Math.abs(lx) + Math.abs(ly) <= 3) world.set(treeBaseX + lx, treeBaseY - 5 + ly, 5);
+      }
+    }
+    player.x = 220;
+    player.y = 0;
+    player.velX = 0;
+    player.velY = 0;
+    player.stamina = player.staminaMax;
+    player.health = player.healthMax;
+    player.hunger = player.hungerMax;
+    mining = false;
+    miningPos = null;
+    miningProgress = 0;
+    // Reset inventory
+    for(let i=0; i<blockInventory.length; i++){
+      blockInventory[i] = 64;
+    }
+    setupHotbar();
+    saveWorld();
+    togglePause();
+  };
+
+  // --- Main loop ---
+  function loop(){
+    if(!paused){
+      dayTime += 1 / dayDuration;
+      if(dayTime > 1) dayTime -= 1;
+
+      player.update();
+      camera.update();
+
+      ctx.clearRect(0, 0, W, H);
+
+      // Draw sky with gradient for day-night
+      const brightness = Math.cos(dayTime * 2 * Math.PI) * 0.5 + 0.5;
+      const dayColorTop = lerpColor([135,206,235], [25,25,112], 1 - brightness);
+      const dayColorBottom = lerpColor([50,150,200], [0,0,35], 1 - brightness);
+      const skyGradient = ctx.createLinearGradient(0,0,0,H);
+      skyGradient.addColorStop(0, `rgb(${dayColorTop.join(',')})`);
+      skyGradient.addColorStop(1, `rgb(${dayColorBottom.join(',')})`);
+      ctx.fillStyle = skyGradient;
+      ctx.fillRect(0,0,W,H);
+
+      // Draw blocks with lighting
+      const lightMap = generateLightMap();
+      for(let y=0; y<world.height; y++){
+        for(let x=0; x<world.width; x++){
+          const b = world.get(x,y);
+          if(b > 0){
+            blockDefs[b].draw(ctx, x*TILE - camera.x, y*TILE - camera.y, TILE, lightMap[x + y*world.width]);
+          }
+        }
+      }
+
+      // Draw mining progress bar if mining
+      if(mining){
+        miningProgress += player.stamina >= player.staminaMiningCost ? 1.3 : 0.4;
+        if(player.stamina >= player.staminaMiningCost){
+          player.stamina -= player.staminaMiningCost;
+        }
+        if(miningProgress >= miningMax){
+          breakBlock(miningPos.x, miningPos.y);
+          mining = false;
+          miningProgress = 0;
+        }
+        // Draw progress bar above block
+        const px = miningPos.x * TILE - camera.x;
+        const py = miningPos.y * TILE - camera.y;
+        ctx.fillStyle = 'rgba(255,255,0,0.7)';
+        ctx.fillRect(px+4, py + TILE - 6, (miningProgress / miningMax) * (TILE-8), 4);
+        ctx.strokeStyle = 'yellow';
+        ctx.strokeRect(px+4, py + TILE - 6, TILE-8, 4);
+      }
+
+      // Draw player
+      player.draw();
+
+      // Draw particles
+      for(let i=particles.length-1; i>=0; i--){
+        particles[i].update();
+        particles[i].draw(ctx, camera.x, camera.y);
+        if(particles[i].life <= 0) particles.splice(i,1);
+      }
+
+      // Highlight block under cursor
+      if(mousePos){
+        drawBlockHighlight(mousePos.tx, mousePos.ty);
+        drawGhostBlock(mousePos.tx, mousePos.ty);
+      }
+
+      // Draw sun/moon
+      const sunX = W * 0.85 * (brightness);
+      const sunY = H * 0.25 + 20 * Math.sin(dayTime * 2 * Math.PI);
+      ctx.save();
+      ctx.shadowColor = 'yellow';
+      ctx.shadowBlur = 22;
+      ctx.fillStyle = 'yellow';
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 30, 0, Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+
+      // Draw moon opposite sun
+      const moonX = W * 0.85 * (1 - brightness);
+      const moonY = H * 0.25 + 20 * Math.sin((dayTime + 0.5) * 2 * Math.PI);
+      ctx.save();
+      ctx.fillStyle = 'lightgray';
+      ctx.shadowColor = 'white';
+      ctx.shadowBlur = 15;
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, 22, 0, Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+
+      // Draw HUD bars
+      staminaFill.style.width = (player.stamina / player.staminaMax * 100) + '%';
+      healthFill.style.width = (player.health / player.healthMax * 100) + '%';
+      hungerFill.style.width = (player.hunger / player.hungerMax * 100) + '%';
+
+      // If health zero, show game over
+      if(player.health <= 0){
+        togglePause();
+        alert("Game Over! You died from hunger or damage. Press Restart to try again.");
+      }
+    }
+    requestAnimationFrame(loop);
+  }
+
+  // --- Helpers ---
+  function lerpColor(a,b,t){
+    return a.map((v,i) => Math.round(v + (b[i]-v)*t));
+  }
+
+  // --- Mouse tracking ---
+  let mousePos = null;
+  canvas.addEventListener('mousemove', e => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) / camera.zoom + camera.x;
+    const my = (e.clientY - rect.top) / camera.zoom + camera.y;
+    const tileX = Math.floor(mx / TILE);
+    const tileY = Math.floor(my / TILE);
+    mousePos = {tx: tileX, ty: tileY, mx, my};
+  });
+
+  // Save periodically every 4 seconds
+  setInterval(saveWorld, 4000);
+
+  // Start game loop
+  canvas.focus();
+  loop();
+})();
+</script>
+</body>
+</html>
